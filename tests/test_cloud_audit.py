@@ -82,6 +82,22 @@ class CloudAuditTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("deny rules live only in settings.local.json", out)
 
+    def test_local_deny_rules_also_committed_do_not_warn(self) -> None:
+        perms = json.dumps({"permissions": {"deny": ["Bash(bq rm*)"]}})
+        repo = make_repo(self.root, {"CLAUDE.md": "x\n", ".claude/settings.json": perms})
+        (repo / ".claude/settings.local.json").write_text(perms)
+        code, out = audit(repo)
+        self.assertEqual(code, 0)
+        self.assertNotIn("deny rules live only in settings.local.json", out)
+
+    def test_local_deny_rule_missing_from_committed_warns(self) -> None:
+        committed = json.dumps({"permissions": {"deny": ["Bash(bq rm*)"]}})
+        repo = make_repo(self.root, {"CLAUDE.md": "x\n", ".claude/settings.json": committed})
+        local = json.dumps({"permissions": {"deny": ["Bash(bq rm*)", "Bash(gcloud * deploy*)"]}})
+        (repo / ".claude/settings.local.json").write_text(local)
+        code, out = audit(repo)
+        self.assertIn("Bash(gcloud * deploy*)", out)
+
 
 if __name__ == "__main__":
     unittest.main()

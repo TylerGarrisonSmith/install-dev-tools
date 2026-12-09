@@ -96,8 +96,16 @@ def main(repo: Path) -> int:
     if (repo / ".claude/settings.local.json").exists():
         try:
             loc = json.loads((repo / ".claude/settings.local.json").read_text())
-            if (loc.get("permissions") or {}).get("deny"):
-                add("WARN", "deny rules live only in settings.local.json: no guardrail in the cloud")
+            committed: set[str] = set()
+            if ".claude/settings.json" in files:
+                try:
+                    committed = set((json.loads(sp.read_text()).get("permissions") or {}).get("deny") or [])
+                except json.JSONDecodeError:
+                    pass
+            only_local = [r for r in (loc.get("permissions") or {}).get("deny") or [] if r not in committed]
+            if only_local:
+                add("WARN", "deny rules live only in settings.local.json (no guardrail in the cloud): "
+                    + ", ".join(only_local[:5]) + (" …" if len(only_local) > 5 else ""))
         except json.JSONDecodeError:
             pass
 
