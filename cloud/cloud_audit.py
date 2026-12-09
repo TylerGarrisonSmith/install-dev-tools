@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Static cloud-session readiness audit for one repository (read-only).
+
+Usage: python3 -I cloud_audit.py <repo-path>
+Exit 1 if any FAIL, else 0. Checks only what is visible in the repo; the cloud
+environment (setup script, allowlist, secrets) lives on claude.ai and can't be checked here.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+from urllib.parse import urlparse
+
+# Default allowlist suffixes (code.claude.com/docs/en/cloud-environments#default-allowed-domains), abridged.
+ALLOWED = (
+    "anthropic.com claude.ai claude.com github.com githubusercontent.com gitlab.com bitbucket.org "
+    "docker.io docker.com gcr.io ghcr.io googleapis.com cloud.google.com accounts.google.com "
+    "gcloud.google.com amazonaws.com npmjs.org npmjs.com yarnpkg.com jsr.io pypi.org pythonhosted.org "
+    "pypa.io rubygems.org crates.io rust-lang.org rustup.rs golang.org pkg.go.dev maven.org gradle.org "
+    "ubuntu.com launchpad.net nodejs.org json-schema.org schemastore.org modelcontextprotocol.io "
+    "hashicorp.com anaconda.org anaconda.com apache.org microsoft.com azure.com"
+).split()
+NOT_PREINSTALLED = ["gcloud", "bq", "firebase", "terraform", "aws", "az", "kubectl", "dbtf"]
+
+out: list[tuple[str, str]] = []
+
+
+def add(level: str, msg: str) -> None:
+    out.append((level, msg))
+
+
+def tracked(repo: Path) -> set[str]:
+    r = subprocess.run(["git", "-C", str(repo), "ls-files"], capture_output=True, text=True)
+    return set(r.stdout.split()) if r.returncode == 0 else set()
+
+
+def main(repo: Path) -> int:
+    files = tracked(repo)
+    if not files:
+        add("FAIL", "no tracked files (no commits?): a cloud session clones only what is committed")
+    instr = [f for f in files if f.endswith("CLAUDE.md") or f == "AGENTS.md"
+             or (f.startswith(".claude/") and f.endswith(".md"))]
+    if not any(f in ("CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md") for f in files):
+        add("WARN", "no root CLAUDE.md/AGENTS.md committed")
+
+    for f in sorted(instr):
+        text = (repo / f).read_text(errors="replace")
+        for n, line in enumerate(text.splitlines(), 1):
+            if re.search(r"(?<![\w.])(~/|/home/\w|/Users/\w|[A-Z]:\\\\)", line):
+                add("WARN", f"{f}:{n}: machine-local path: {line.strip()[:110]}")
+            for m in re.finditer(r"(?<![\w`])@(~?/[^\s`]+|\.\./[^\s`]+)", line):
+                add("FAIL", f"{f}:{n}: @import outside the repo ({m.group(1)}) won't exist in the cloud")
+            if re.search(r"\bgh (pr|issue|project)\b", line):
+                add("WARN", f"{f}:{n}: `gh pr/issue` use GraphQL, which the cloud GitHub proxy rejects; use `gh api` REST")
+            for tool in NOT_PREINSTALLED:
+                if re.search(rf"(^|[\s`(]){tool} [a-z-]", line):
+                    add("INFO", f"{f}:{n}: `{tool}` is not pre-installed and has no credentials in the cloud")
+                    break
+            for url in re.findall(r"https?://[^\s)`'\"<>]+", line):
+                host = urlparse(url).hostname or ""
+                if host and not any(host == a or host.endswith("." + a) for a in ALLOWED):
+                    add("INFO", f"{f}:{n}: {host} is not on the default allowlist (Limited network)")
+
+    for local in ("CLAUDE.local.md", ".claude/settings.local.json"):
+        if (repo / local).exists() and local not in files:
+            add("WARN", f"{local} exists but isn't committed: its contents never reach a cloud session")
+
+    sp = repo / ".claude/settings.json"
+    if ".claude/settings.json" in files:
+        try:
+            s = json.loads(sp.read_text())
+        except json.JSONDecodeError as e:
+            add("FAIL", f".claude/settings.json is not valid JSON: {e}")
+            s = {}
+        if s.get("extraKnownMarketplaces"):
+            add("FAIL", "extraKnownMarketplaces: cloud sessions don't add repo-declared marketplaces; vendor skills into .claude/skills/ or enable on claude.ai")
+        if s.get("enabledPlugins"):
+            add("WARN", "enabledPlugins: plugin may be missing in the cloud unless enabled on your claude.ai account")
+        for k in ("NODE_EXTRA_CA_CERTS", "CLAUDE_CODE_CLIENT_CERT", "CLAUDE_CODE_CLIENT_KEY"):
+            if k in (s.get("env") or {}):
+                add("WARN", f"env.{k} is ignored in cloud sessions")
+        for ev, groups in (s.get("hooks") or {}).items():
+            for g in groups:
+                for h in g.get("hooks", []):
+                    cmd = h.get("command", "")
+                    if re.search(r"(~/|/home/|/Users/)", cmd):
+                        add("FAIL", f"hook {ev}: machine-local path in command: {cmd[:100]}")
+                    if ev == "SessionStart" and "CLAUDE_CODE_REMOTE" not in cmd:
+                        add("INFO", f"hook SessionStart runs locally and in the cloud (not gated on CLAUDE_CODE_REMOTE): {cmd[:80]}")
+        if (s.get("permissions") or {}).get("deny"):
+            add("INFO", "deny rules apply only in one-repo cloud sessions, not multi-repo sessions or project threads; back them with server-side controls")
+    if (repo / ".claude/settings.local.json").exists():
+        try:
+            loc = json.loads((repo / ".claude/settings.local.json").read_text())
+            committed: set[str] = set()
+            if ".claude/settings.json" in files:
+                try:
+                    committed = set((json.loads(sp.read_text()).get("permissions") or {}).get("deny") or [])
+                except json.JSONDecodeError:
+                    pass
+            only_local = [r for r in (loc.get("permissions") or {}).get("deny") or [] if r not in committed]
+            if only_local:
+                add("WARN", "deny rules live only in settings.local.json (no guardrail in the cloud): "
+                    + ", ".join(only_local[:5]) + (" …" if len(only_local) > 5 else ""))
+        except json.JSONDecodeError:
+            pass
+
+    if ".mcp.json" in files:
+        m = json.loads((repo / ".mcp.json").read_text()).get("mcpServers", {})
+        for name, cfg in m.items():
+            if re.search(r"(~/|/home/|/Users/)", json.dumps(cfg)):
+                add("FAIL", f".mcp.json {name}: machine-local path")
+            add("INFO", f".mcp.json {name}: loads in one-repo sessions only, not project threads")
+
+    for level, msg in out:
+        print(f"{level:4} {msg}")
+    print(f"-- {sum(l == 'FAIL' for l, _ in out)} FAIL, {sum(l == 'WARN' for l, _ in out)} WARN, "
+          f"{sum(l == 'INFO' for l, _ in out)} INFO")
+    return 1 if any(l == "FAIL" for l, _ in out) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(Path(sys.argv[1]).resolve()))
