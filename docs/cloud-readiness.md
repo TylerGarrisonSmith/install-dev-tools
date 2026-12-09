@@ -1,0 +1,96 @@
+# Cloud readiness standard
+
+How the owner's repos work in Anthropic-hosted Claude Code cloud sessions: claude.ai/code, the
+phone's Code tab, `claude --cloud`, and cloud scheduled tasks (routines). A cloud session is
+another machine: it starts from a fresh clone of the repo on an Ubuntu VM, and nothing from the
+laptop's `~/.claude/` is there unless the environment's setup script puts it there.
+
+Decided with the owner on 2026-12-09. The research behind it, with sources from the Claude Code
+docs (code.claude.com/docs/en/cloud-environments and neighbours), is in the assistant repo:
+`hq/tech/notes/cloud-session-readiness/report.md`.
+
+Repos in scope: `assistant`, `data-pipelines`, `workout-app`. This repo holds the standard.
+
+## Environments
+
+Two cloud environments on claude.ai (claude.ai/code -> environment settings):
+
+| Environment | Used by | Setup script | Network |
+|---|---|---|---|
+| `assistant` | the assistant repo and its routines | none | Limited; network secret for the budget-events host |
+| `dev` | data-pipelines, workout-app | `curl -fsSL https://raw.githubusercontent.com/TylerGarrisonSmith/install-dev-tools/main/cloud/dev-setup.sh \| bash` | Limited + package managers; allowed domains: `docs.getdbt.com` |
+
+- `dev` installs the global `claude/CLAUDE.md` from this repo, so a code session on the phone
+  follows the same rules as on the laptop. Edit `claude/CLAUDE.md` here; both pick it up (the
+  cloud within about 7 days, when the environment cache is rebuilt).
+- `assistant` has no setup script on purpose: only the assistant's own CLAUDE.md applies, so the
+  routines can't be pulled off course by rules written for code work.
+- Never put a secret in a setup script or an environment variable: anyone who uses the
+  environment can read them. Use a network secret (the proxy adds the header).
+
+## Rules for every repo
+
+1. **Everything Claude needs is committed**: CLAUDE.md, `.claude/skills/`, `.claude/agents/`,
+   `.claude/commands/`, `.claude/settings.json`, `.mcp.json`. Nothing that matters lives only in
+   `~/.claude/`, `.claude/settings.local.json`, `CLAUDE.local.md` or auto memory: none of those
+   reach the cloud. A rule learned in auto memory that should hold everywhere goes into CLAUDE.md.
+2. **No machine-local paths or imports** in instructions, skills, hooks or `.mcp.json`: no `~/…`,
+   `/home/…`, `@~/…`, sibling checkouts. Hooks use `"$CLAUDE_PROJECT_DIR"`.
+3. **Plugins**: every plugin enabled on the laptop (`claude/plugins.txt`) is also enabled at
+   claude.ai/customize/plugins. Repo settings can't bring a marketplace into the cloud, so no repo
+   uses `extraKnownMarketplaces`; third-party skills a repo depends on are vendored into
+   `.claude/skills/` with their license and pinned commit.
+4. **Checks run in a bare VM or skip loudly.** Tools come from the image (Python 3, uv, Node, Java,
+   Go, git, gh, jq) or a SessionStart hook gated on `CLAUDE_CODE_REMOTE=true` with matcher
+   `startup|resume` and a hash guard. There is no `gcloud`, `bq`, `firebase` login or Google
+   credential in the cloud: anything needing them is local-only and says so.
+5. **CLAUDE.md has a "Cloud sessions" section**: what's missing there, what replaces it (the
+   BigQuery connector's `execute_sql_readonly` for reads), and what is local-only.
+6. **GitHub through `gh api` (REST) only.** The cloud's GitHub proxy rejects GraphQL, so `gh pr`
+   and `gh issue` fail.
+7. **Hosts outside the default allowlist** a repo needs are listed in its cloud section and added
+   to the environment's allowed domains.
+8. **Deny rules are not a security boundary.** Repo permission rules apply only in a one-repo
+   session (not multi-repo sessions or project threads), so anything dangerous is also blocked on
+   the server: connector tools set to Blocked on claude.ai (BigQuery `execute_sql` and
+   `cancel_job` are), read-only service accounts.
+9. **Routines that use connectors** have each connector tool approved on the routine and are run
+   once unattended, reading the transcript: a run shows Succeeded even when tools were missing.
+
+## Dev workflow (data-pipelines, workout-app, this repo)
+
+1. Work on a feature branch. Cloud sessions push their own `claude/…` branch on their own; that
+   is allowed. Never push to `main`.
+2. Open a PR with `gh api repos/<owner>/<repo>/pulls -f title=… -f head=<branch> -f base=main -f body=…`.
+3. Wait for the repo's checks (below). When every check run on the PR's head commit has
+   concluded `success`, merge with
+   `gh api -X PUT repos/<owner>/<repo>/pulls/<n>/merge -f merge_method=merge`.
+   A failing, pending or missing check means no merge. A repo with no checks gets checks before it
+   gets this workflow.
+4. GitHub deletes the branch on merge ("Automatically delete head branches" is on in every repo).
+
+**GitHub does not enforce any of this.** The owner's account is on GitHub Free, which allows no
+rulesets or branch protection on private repos, so nothing on GitHub stops a push to `main` or a
+merge with red CI. The rules above are followed by Claude, not enforced. Upgrading to GitHub Pro
+would let a ruleset on `main` require the checks; the owner decided against it (2026-12-09).
+
+Checks per repo (the CI jobs a merge waits for):
+
+| Repo | Workflow | Checks |
+|---|---|---|
+| data-pipelines | `.github/workflows/pr.yml` | `check` (uv sync, ruff, pytest, `dp validate`, `dp docs --check`, `dbt parse`); `dbt-unit-tests` when it runs |
+| workout-app | `.github/workflows/deploy.yml` | `test` (on the PR; `deploy` runs only after the merge to `main`) |
+| install-dev-tools | `.github/workflows/checks.yml` | `check` (shell syntax, audit tests, self-audit) |
+
+**assistant is the exception**: it is hq/ and memory filing, not code. Commits go straight to
+`main` after `git pull --rebase`, as its CLAUDE.md says.
+
+## Checking a repo
+
+- **Static**: `python3 -I cloud/cloud_audit.py <repo>` reads tracked files only and exits 1 on any
+  FAIL (outside imports, repo marketplaces, hooks with home paths, no commits). WARN and INFO
+  lines are things to look at, not failures. Tests: `python3 -m unittest discover -s tests`.
+- **Real**: after any change to an environment, start one cloud session on a repo that uses it and
+  ask it to run `/context` and every command in the repo's checks, and to list its skills and MCP
+  tools. Pass = checks green or skipped with a reason, `~/.claude/CLAUDE.md` loaded in `dev` (and
+  not in `assistant`), repo skills listed.
