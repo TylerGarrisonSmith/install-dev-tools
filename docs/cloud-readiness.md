@@ -64,8 +64,10 @@ Two cloud environments on claude.ai (claude.ai/code -> environment settings):
 2. Open a PR with `gh api repos/<owner>/<repo>/pulls -f title=… -f head=<branch> -f base=main -f body=…`.
 3. Wait for the repo's checks (below). When every check run on the PR's head commit has
    concluded `success`, merge with
-   `gh api -X PUT repos/<owner>/<repo>/pulls/<n>/merge -f merge_method=merge`.
-   A failing, pending or missing check means no merge. A repo with no checks gets checks before it
+   `gh api -X PUT repos/<owner>/<repo>/pulls/<n>/merge -f merge_method=<repo's method> -f sha=<tested sha>`
+   (`sha` pins the merge to the commit CI tested). A failing, pending or missing check means no
+   merge. Whether Claude may run the merge without a permission prompt is the owner's call per
+   repo (an allow rule for that exact command in `.claude/settings.json`; workout-app has one). A repo with no checks gets checks before it
    gets this workflow.
 4. GitHub deletes the branch on merge ("Automatically delete head branches" is on in every repo).
 
