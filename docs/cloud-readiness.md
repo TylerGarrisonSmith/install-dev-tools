@@ -40,10 +40,11 @@ Two cloud environments on claude.ai (claude.ai/code -> environment settings):
    claude.ai/customize/plugins. Repo settings can't bring a marketplace into the cloud, so no repo
    uses `extraKnownMarketplaces`; third-party skills a repo depends on are vendored into
    `.claude/skills/` with their license and pinned commit.
-4. **Checks run in a bare VM or skip loudly.** Tools come from the image (Python 3, uv, Node, Java,
-   Go, git, gh, jq) or a SessionStart hook gated on `CLAUDE_CODE_REMOTE=true` with matcher
-   `startup|resume` and a hash guard. There is no `gcloud`, `bq`, `firebase` login or Google
-   credential in the cloud: anything needing them is local-only and says so.
+4. **Checks run in a bare VM or skip loudly.** Tools come from the image (Python 3.13, uv, Node,
+   Java, Go, git, gh, jq, and `gcloud`/`bq` binaries) or a SessionStart hook gated on
+   `CLAUDE_CODE_REMOTE=true` with matcher `startup|resume` and a hash guard. There are no Google
+   credentials and no `firebase` login in the cloud: `gcloud` and `bq` are installed but can't
+   reach anything, so anything needing them is local-only and says so.
 5. **CLAUDE.md has a "Cloud sessions" section**: what's missing there, what replaces it (the
    BigQuery connector's `execute_sql_readonly` for reads), and what is local-only.
 6. **GitHub through `gh api` (REST) only.** The cloud's GitHub proxy rejects GraphQL, so `gh pr`
@@ -86,6 +87,19 @@ Checks per repo (the CI jobs a merge waits for):
 
 **assistant is the exception**: it is hq/ and memory filing, not code. Commits go straight to
 `main` after `git pull --rebase`, as its CLAUDE.md says.
+
+## Facts from a real session (2026-12-10, `assistant` environment)
+
+- Runs as `root`, `HOME=/root`, repo at `/home/user/<repo>`, clock UTC (`TZ` unset).
+- Python 3.13 in the image; uv downloads other versions (a repo's `.python-version`).
+- WebFetch obeys the environment's allowlist, like Bash (`ENOTFOUND` for a blocked host).
+- Connector tool names have no `claude_ai_` prefix in the cloud (`mcp__BigQuery_data-pipelines__…`,
+  `mcp__Google_Calendar__…`, `mcp__Notion__…`); locally they do (`mcp__claude_ai_…`). Permission
+  rules must use the name of the surface they're meant for.
+- A connector tool set to Blocked on claude.ai isn't offered in the session at all.
+- The claude.ai account's personal preferences (Settings > Your Claude > Instructions) are
+  injected into the session's system prompt as `<user_preferences>`, so they reach Claude Code
+  in the cloud. Keep them compatible with the repos' CLAUDE.md files.
 
 ## Checking a repo
 
