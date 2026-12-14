@@ -24,7 +24,7 @@ ALLOWED = (
     "ubuntu.com launchpad.net nodejs.org json-schema.org schemastore.org modelcontextprotocol.io "
     "hashicorp.com anaconda.org anaconda.com apache.org microsoft.com azure.com"
 ).split()
-NOT_PREINSTALLED = ["gcloud", "bq", "firebase", "terraform", "aws", "az", "kubectl", "dbtf"]
+NO_CLOUD_CREDENTIALS = ["gcloud", "bq", "firebase", "terraform", "aws", "az", "kubectl", "dbtf"]
 
 out: list[tuple[str, str]] = []
 
@@ -56,9 +56,9 @@ def main(repo: Path) -> int:
                 add("FAIL", f"{f}:{n}: @import outside the repo ({m.group(1)}) won't exist in the cloud")
             if re.search(r"\bgh (pr|issue|project)\b", line):
                 add("WARN", f"{f}:{n}: `gh pr/issue` use GraphQL, which the cloud GitHub proxy rejects; use `gh api` REST")
-            for tool in NOT_PREINSTALLED:
+            for tool in NO_CLOUD_CREDENTIALS:
                 if re.search(rf"(^|[\s`(]){tool} [a-z-]", line):
-                    add("INFO", f"{f}:{n}: `{tool}` is not pre-installed and has no credentials in the cloud")
+                    add("INFO", f"{f}:{n}: `{tool}` has no credentials in the cloud (gcloud/bq are installed; the others aren't)")
                     break
             for url in re.findall(r"https?://[^\s)`'\"<>]+", line):
                 host = urlparse(url).hostname or ""
