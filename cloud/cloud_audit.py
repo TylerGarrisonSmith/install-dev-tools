@@ -38,6 +38,39 @@ def tracked(repo: Path) -> set[str]:
     return set(r.stdout.split()) if r.returncode == 0 else set()
 
 
+MERGE_RULE = re.compile(r"\bgh api\b.*pulls/.*merge")
+LEVEL = re.compile(r"merge level:[\s*`]*(auto|owner)\b", re.IGNORECASE)
+
+
+def check_merge_level(repo: Path, files: set[str]) -> None:
+    """The level CLAUDE.md declares must be the one .claude/settings.json enforces:
+    auto = an allow rule for the merge command, owner = a deny rule for it."""
+    declared = None
+    for f in ("CLAUDE.md", ".claude/CLAUDE.md"):
+        if f in files:
+            m = LEVEL.search((repo / f).read_text(errors="replace"))
+            if m:
+                declared = m.group(1).lower()
+                break
+    perms: dict = {}
+    if ".claude/settings.json" in files:
+        try:
+            perms = json.loads((repo / ".claude/settings.json").read_text()).get("permissions") or {}
+        except json.JSONDecodeError:
+            pass
+    allows = any(MERGE_RULE.search(r) for r in perms.get("allow") or [])
+    denies = any(MERGE_RULE.search(r) for r in perms.get("deny") or [])
+    if allows and denies:
+        add("WARN", "merge command is both allowed and denied in .claude/settings.json (deny wins: level owner)")
+    if declared is None:
+        if allows or denies:
+            add("WARN", "settings.json has a merge rule but CLAUDE.md declares no merge level (`Merge level: auto|owner`)")
+    elif declared == "auto" and not allows:
+        add("WARN", "merge level auto: .claude/settings.json has no allow rule for the merge command, so every merge prompts")
+    elif declared == "owner" and not denies:
+        add("WARN", "merge level owner: .claude/settings.json has no deny rule for the merge command (a missing allow rule doesn't stop auto mode)")
+
+
 def main(repo: Path) -> int:
     files = tracked(repo)
     if not files:
@@ -93,6 +126,8 @@ def main(repo: Path) -> int:
                         add("INFO", f"hook SessionStart runs locally and in the cloud (not gated on CLAUDE_CODE_REMOTE): {cmd[:80]}")
         if (s.get("permissions") or {}).get("deny"):
             add("INFO", "deny rules apply only in one-repo cloud sessions, not multi-repo sessions or project threads; back them with server-side controls")
+    check_merge_level(repo, files)
+
     if (repo / ".claude/settings.local.json").exists():
         try:
             loc = json.loads((repo / ".claude/settings.local.json").read_text())

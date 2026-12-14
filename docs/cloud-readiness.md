@@ -64,13 +64,29 @@ Two cloud environments on claude.ai (claude.ai/code -> environment settings):
    is allowed. Never push to `main`.
 2. Open a PR with `gh api repos/<owner>/<repo>/pulls -f title=… -f head=<branch> -f base=main -f body=…`.
 3. Wait for the repo's checks (below). When every check run on the PR's head commit has
-   concluded `success`, merge with
-   `gh api -X PUT repos/<owner>/<repo>/pulls/<n>/merge -f merge_method=<repo's method> -f sha=<tested sha>`
-   (`sha` pins the merge to the commit CI tested). A failing, pending or missing check means no
-   merge. Whether Claude may run the merge without a permission prompt is the owner's call per
-   repo (an allow rule for that exact command in `.claude/settings.json`; workout-app has one). A repo with no checks gets checks before it
-   gets this workflow.
+   concluded `success`, the PR lands by the repo's merge level (next section). A failing, pending
+   or missing check means no merge. A repo with no checks gets checks before it gets this
+   workflow.
 4. GitHub deletes the branch on merge ("Automatically delete head branches" is on in every repo).
+
+### Merge levels
+
+Each dev repo has a merge level, chosen by how much a merge to `main` can break. Its CLAUDE.md
+says `Merge level: auto` or `Merge level: owner`, and its `.claude/settings.json` enforces it:
+
+| Level | `.claude/settings.json` | What happens on green |
+|---|---|---|
+| **auto** | allows the exact merge command | Claude merges: `gh api -X PUT repos/<owner>/<repo>/pulls/<n>/merge -f merge_method=<repo's method> -f sha=<tested sha>` (`sha` pins the merge to the commit CI tested) |
+| **owner** | denies `Bash(gh api *pulls/*/merge*)` and pushes to `main` | Claude sends the owner the PR link and says it's green; the owner merges in the GitHub app |
+
+- Use **owner** where a merge deploys something that is hard to undo or touches data the owner
+  relies on; **auto** where a bad merge is cheap to revert.
+- **owner** is a deny rule, not just a missing allow rule: in auto mode a missing allow rule
+  doesn't guarantee a prompt, a deny rule holds in every mode.
+- A repo with neither rule prompts on every merge; `cloud_audit.py` warns when the declared level
+  and the rules disagree. Setting a repo's level, or moving it to auto, is the owner's decision.
+- Repo rules don't apply in multi-repo sessions (rule 8): there the CLAUDE.md line is the only
+  guard.
 
 **GitHub does not enforce any of this.** The owner's account is on GitHub Free, which allows no
 rulesets or branch protection on private repos, so nothing on GitHub stops a push to `main` or a
@@ -79,11 +95,11 @@ would let a ruleset on `main` require the checks; the owner decided against it (
 
 Checks per repo (the CI jobs a merge waits for):
 
-| Repo | Workflow | Checks |
-|---|---|---|
-| data-pipelines | `.github/workflows/pr.yml` | `check` (uv sync, ruff, pytest, `dp validate`, `dp docs --check`, `dbt parse`); `dbt-unit-tests` when it runs |
-| workout-app | `.github/workflows/deploy.yml` | `test` (on the PR; `deploy` runs only after the merge to `main`) |
-| install-dev-tools | `.github/workflows/checks.yml` | `check` (shell syntax, audit tests, self-audit) |
+| Repo | Workflow | Checks | Merge level |
+|---|---|---|---|
+| data-pipelines | `.github/workflows/pr.yml` | `check` (uv sync, ruff, pytest, `dp validate`, `dp docs --check`, `dbt parse`); `dbt-unit-tests` when it runs | owner: a merge redeploys the Cloud Run jobs and can rerun dbt on the money data |
+| workout-app | `.github/workflows/deploy.yml` | `test` (on the PR; `deploy` runs only after the merge to `main`) | auto (its CLAUDE.md lists the changes that still wait for the owner) |
+| install-dev-tools | `.github/workflows/checks.yml` | `check` (shell syntax, audit tests, self-audit) | auto |
 
 **assistant is the exception**: it is hq/ and memory filing, not code. Commits go straight to
 `main` after `git pull --rebase`, as its CLAUDE.md says.

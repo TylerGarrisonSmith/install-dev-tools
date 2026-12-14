@@ -99,5 +99,41 @@ class CloudAuditTest(unittest.TestCase):
         self.assertIn("Bash(gcloud * deploy*)", out)
 
 
+    # Merge levels: CLAUDE.md declares one; .claude/settings.json enforces it.
+    MERGE = "Bash(gh api -X PUT repos/o/r/pulls/*/merge *)"
+
+    def merge_audit(self, claude_md: str, allow=(), deny=()) -> str:
+        perms = json.dumps({"permissions": {"allow": list(allow), "deny": list(deny)}})
+        return audit(make_repo(self.root, {"CLAUDE.md": claude_md, ".claude/settings.json": perms}))[1]
+
+    def test_auto_level_with_allow_rule_is_quiet(self) -> None:
+        out = self.merge_audit("Merge level: auto\n", allow=[self.MERGE])
+        self.assertNotIn("merge level", out.lower())
+
+    def test_owner_level_with_deny_rule_is_quiet(self) -> None:
+        out = self.merge_audit("**Merge level: owner**\n", deny=["Bash(gh api *pulls/*/merge*)"])
+        self.assertNotIn("merge level", out.lower())
+
+    def test_owner_level_without_deny_rule_warns(self) -> None:
+        out = self.merge_audit("Merge level: owner\n")
+        self.assertIn("WARN", out)
+        self.assertIn("merge level owner", out.lower())
+
+    def test_auto_level_without_allow_rule_warns(self) -> None:
+        out = self.merge_audit("Merge level: auto\n")
+        self.assertIn("merge level auto", out.lower())
+
+    def test_merge_rule_without_declared_level_warns(self) -> None:
+        out = self.merge_audit("x\n", allow=[self.MERGE])
+        self.assertIn("no merge level", out.lower())
+
+    def test_allow_and_deny_merge_rules_warn(self) -> None:
+        out = self.merge_audit("Merge level: auto\n", allow=[self.MERGE], deny=["Bash(gh api *pulls/*/merge*)"])
+        self.assertIn("deny wins", out.lower())
+
+    def test_repo_without_merge_rules_or_level_is_quiet(self) -> None:
+        out = self.merge_audit("x\n")
+        self.assertNotIn("merge level", out.lower())
+
 if __name__ == "__main__":
     unittest.main()
