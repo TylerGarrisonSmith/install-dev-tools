@@ -17,7 +17,7 @@ Two cloud environments on claude.ai (claude.ai/code -> environment settings):
 
 | Environment | Used by | Setup script | Network |
 |---|---|---|---|
-| `assistant` | the assistant repo and its routines | none | Limited; network secret for the budget-events host |
+| `assistant` | the assistant repo and its routines | none | Full (owner's choice, 2026-12-14); network secret for the budget-events host |
 | `dev` | data-pipelines, workout-app | `curl -fsSL https://raw.githubusercontent.com/TylerGarrisonSmith/install-dev-tools/main/cloud/dev-setup.sh \| bash` | Limited + package managers; allowed domains: `docs.getdbt.com` |
 
 - `dev` installs the global `claude/CLAUDE.md` from this repo, so a code session on the phone
@@ -25,6 +25,9 @@ Two cloud environments on claude.ai (claude.ai/code -> environment settings):
   cloud within about 7 days, when the environment cache is rebuilt).
 - `assistant` has no setup script on purpose: only the assistant's own CLAUDE.md applies, so the
   routines can't be pulled off course by rules written for code work.
+- `assistant` reads inbox, calendar and Notion text with full network access, so its guard against
+  instructions hidden in that text is the assistant's CLAUDE.md rule that such text is data, not
+  instructions, plus the server-side blocks in rule 8.
 - Never put a secret in a setup script or an environment variable: anyone who uses the
   environment can read them. Use a network secret (the proxy adds the header).
 
