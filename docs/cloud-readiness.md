@@ -18,7 +18,7 @@ Two cloud environments on claude.ai (claude.ai/code -> environment settings):
 | Environment | Used by | Setup script | Network |
 |---|---|---|---|
 | `assistant` | the assistant repo and its routines | none | Full (owner's choice, 2026-12-14); network secret for the budget-events host |
-| `dev` | data-pipelines, workout-app | `curl -fsSL https://raw.githubusercontent.com/TylerGarrisonSmith/install-dev-tools/main/cloud/dev-setup.sh \| bash` | Limited + package managers; allowed domains: `docs.getdbt.com` |
+| `dev` | data-pipelines, workout-app | `curl -fsSL https://raw.githubusercontent.com/TylerGarrisonSmith/install-dev-tools/main/cloud/dev-setup.sh \| bash` | Full (owner's choice, 2026-12-14) |
 
 - `dev` installs the global `claude/CLAUDE.md` from this repo, so a code session on the phone
   follows the same rules as on the laptop. Edit `claude/CLAUDE.md` here; both pick it up (the
@@ -52,8 +52,8 @@ Two cloud environments on claude.ai (claude.ai/code -> environment settings):
    BigQuery connector's `execute_sql_readonly` for reads), and what is local-only.
 6. **GitHub through `gh api` (REST) only.** The cloud's GitHub proxy rejects GraphQL, so `gh pr`
    and `gh issue` fail.
-7. **Hosts outside the default allowlist** a repo needs are listed in its cloud section and added
-   to the environment's allowed domains.
+7. **Hosts outside the default allowlist** a repo needs are listed in its cloud section, so they
+   can be allowed if an environment is ever limited (both are Full today).
 8. **Deny rules are not a security boundary.** Repo permission rules apply only in a one-repo
    session (not multi-repo sessions or project threads), so anything dangerous is also blocked on
    the server: connector tools set to Blocked on claude.ai (BigQuery `execute_sql` and
