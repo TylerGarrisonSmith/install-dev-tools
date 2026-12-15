@@ -79,8 +79,9 @@ says `Merge level: auto` or `Merge level: owner`, and its `.claude/settings.json
 | **auto** | allows the exact merge command | Claude merges: `gh api -X PUT repos/<owner>/<repo>/pulls/<n>/merge -f merge_method=<repo's method> -f sha=<tested sha>` (`sha` pins the merge to the commit CI tested) |
 | **owner** | denies `Bash(gh api *pulls/*/merge*)` and pushes to `main` | Claude sends the owner the PR link and says it's green; the owner merges in the GitHub app |
 
-- Use **owner** where a merge deploys something that is hard to undo or touches data the owner
-  relies on; **auto** where a bad merge is cheap to revert.
+- Use **owner** where a merge deploys something that is hard to undo; **auto** where a bad
+  merge is cheap to revert. An auto repo can list in its CLAUDE.md the changes that still wait
+  for the owner's OK (workout-app and data-pipelines do).
 - **owner** is a deny rule, not just a missing allow rule: in auto mode a missing allow rule
   doesn't guarantee a prompt, a deny rule holds in every mode.
 - A repo with neither rule prompts on every merge; `cloud_audit.py` warns when the declared level
@@ -97,7 +98,7 @@ Checks per repo (the CI jobs a merge waits for):
 
 | Repo | Workflow | Checks | Merge level |
 |---|---|---|---|
-| data-pipelines | `.github/workflows/pr.yml` | `check` (uv sync, ruff, pytest, `dp validate`, `dp docs --check`, `dbt parse`); `dbt-unit-tests` when it runs | owner: a merge redeploys the Cloud Run jobs and can rerun dbt on the money data |
+| data-pipelines | `.github/workflows/pr.yml` | `check` (uv sync, ruff, pytest, `dp validate`, `dp docs --check`, `dbt parse`); `dbt-unit-tests` when it runs | auto, with exceptions in its CLAUDE.md (messages to people, raw data, runtime accounts and secrets, workflows): a merge redeploys the Cloud Run jobs and can rerun dbt |
 | workout-app | `.github/workflows/deploy.yml` | `test` (on the PR; `deploy` runs only after the merge to `main`) | auto (its CLAUDE.md lists the changes that still wait for the owner) |
 | install-dev-tools | `.github/workflows/checks.yml` | `check` (shell syntax, audit tests, self-audit) | auto |
 
