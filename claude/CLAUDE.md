@@ -29,3 +29,15 @@
 - Before calling a change to behavior or data done, show evidence: the command
   you ran and its output.
 - If you couldn't verify something, say so explicitly instead of assuming it works.
+
+## Merging
+- Work on a branch and open a PR. Merge your own PR without waiting for the
+  owner once at least one check ran and every check on the PR's head commit
+  concluded `success`. Skipped jobs that aren't meant to run on PRs are fine.
+- Pin the merge to that tested commit (`sha`). After it, check that the deploy
+  worked, if there is one.
+- Failing, pending or missing checks mean no merge. A repo with no checks gets
+  checks first.
+- The repo's own CLAUDE.md wins: if it lists exceptions, a merge level of
+  owner, or another workflow (such as commits straight to `main`), follow it.
+- Never weaken checks or these rules to get a merge through.
