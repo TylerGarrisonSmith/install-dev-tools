@@ -1,9 +1,9 @@
 #!/bin/bash
 # Setup script for the `dev` cloud environment (claude.ai/code -> environment -> Setup script).
-# Paste this one line there, so this file stays the only copy:
-#   curl -fsSL https://raw.githubusercontent.com/TylerGarrisonSmith/install-dev-tools/main/cloud/dev-setup.sh | bash
+# Paste this one line there, pinned to a reviewed commit (a change here needs the pin moved):
+#   curl -fsSL https://raw.githubusercontent.com/TylerGarrisonSmith/install-dev-tools/0a37e0e7692bf60f337b8841453c3a91c445a85d/cloud/dev-setup.sh | bash
 #
-# Runs as root before Claude Code starts; the result is cached about 7 days. It must exit 0, so
+# Runs as root before Claude Code starts; the result is cached roughly two days. It must exit 0, so
 # a failed step prints a warning and the session starts without it. No secrets here: anyone who
 # uses the environment can read its setup script.
 

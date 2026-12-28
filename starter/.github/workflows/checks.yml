@@ -1,0 +1,30 @@
+name: checks
+
+# The checks a PR needs before it may merge. Keep the job name `check`: it is what a merge waits for.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Keep this step: it stops a PR from going green while CLAUDE.md has blanks.
+      - name: CLAUDE.md is filled in
+        run: |
+          test -f CLAUDE.md
+          if grep -n 'FILL-IN' CLAUDE.md; then
+            echo "::error::Fill in every FILL-IN in CLAUDE.md"
+            exit 1
+          fi
+      # FILL-IN: replace this whole step with the repo's real checks (set up tools, lint, tests).
+      # It fails on purpose. Never swap it for a step that always passes.
+      - name: Placeholder, replace with real checks
+        run: |
+          echo "::error::No real checks yet: replace this step in .github/workflows/checks.yml"
+          exit 1

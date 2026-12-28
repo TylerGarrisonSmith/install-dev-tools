@@ -6,9 +6,11 @@ python3 -m unittest discover -s tests
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -42,7 +44,8 @@ class CloudAuditTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_clean_repo_passes(self) -> None:
-        code, out = audit(make_repo(self.root, {"CLAUDE.md": "# Rules\nRun `uv run pytest`.\n"}))
+        code, out = audit(make_repo(self.root, {
+            "CLAUDE.md": "# Rules\nRun `uv run pytest`.\n", ".github/workflows/checks.yml": "on: pull_request\n"}))
         self.assertEqual(code, 0, out)
         self.assertIn("0 FAIL, 0 WARN", out)
 
@@ -134,6 +137,68 @@ class CloudAuditTest(unittest.TestCase):
     def test_repo_without_merge_rules_or_level_is_quiet(self) -> None:
         out = self.merge_audit("x\n")
         self.assertNotIn("merge level", out.lower())
+
+    # A repo whose PRs get no checks can't merge anything.
+    NO_PR = "no GitHub Actions workflow runs on pull_request"
+
+    def workflow_audit(self, text: str, path: str = ".github/workflows/checks.yml") -> str:
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out = audit(make_repo(Path(tmp) / "repo", {"CLAUDE.md": "x\n", path: text}))
+        self.assertEqual(code, 0, out)
+        return out
+
+    def test_pull_request_workflow_is_quiet(self) -> None:
+        for text in (
+            "on: pull_request\n",
+            "on: [push, pull_request]\n",
+            "on:\n  - push\n  - pull_request\n",
+            "on:\n- pull_request\njobs: {}\n",
+            "on:\n  push:\n    branches: [main]\n\n  # PRs\n  pull_request:\n    branches: [main]\n",
+            "'on':\n  pull_request: {}\n",
+            "on: [\n  push,\n  pull_request\n]\n",
+        ):
+            with self.subTest(text):
+                self.assertNotIn(self.NO_PR, self.workflow_audit(text))
+
+    def test_workflows_without_pull_request_warn(self) -> None:
+        for text in (
+            "on: push\n",
+            "on:\n  pull_request_target:\n",
+            "on: push  # not pull_request\n",
+            "on:\n  push:\n    branches: [pull_request]\n",
+            "on: push\njobs:\n  a:\n    if: github.event_name == 'pull_request'\n",
+        ):
+            with self.subTest(text):
+                self.assertIn(self.NO_PR, self.workflow_audit(text))
+
+    def test_repo_without_workflows_warns(self) -> None:
+        self.assertIn(self.NO_PR, self.workflow_audit("x\n", "README.md"))
+
+    def test_workflow_outside_the_workflows_folder_warns(self) -> None:
+        self.assertIn(self.NO_PR, self.workflow_audit("on: pull_request\n", "starter/.github/workflows/checks.yml"))
+
+
+class StarterTest(unittest.TestCase):
+    """The starter's guard step must stay red until CLAUDE.md is filled in."""
+
+    STARTER = SCRIPT.parent.parent / "starter"
+
+    def run_steps(self, claude_md: str) -> list[int]:
+        """Exit code of each `run: |` step in the starter workflow."""
+        text = (self.STARTER / ".github/workflows/checks.yml").read_text()
+        blocks = re.findall(r"^( +)run: \|\n((?:\1  .*\n|\n)+)", text, re.MULTILINE)
+        self.assertEqual(len(blocks), 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "CLAUDE.md").write_text(claude_md)
+            return [subprocess.run(["bash", "-e", "-c", textwrap.dedent(body)], cwd=tmp, capture_output=True).returncode
+                    for _, body in blocks]
+
+    def test_unfitted_starter_fails_every_step(self) -> None:
+        self.assertEqual(self.run_steps((self.STARTER / "CLAUDE.md").read_text()), [1, 1])
+
+    def test_filled_in_claude_md_still_needs_real_checks(self) -> None:
+        self.assertEqual(self.run_steps("# app\n\nMerge level: owner\n"), [0, 1])
+
 
 if __name__ == "__main__":
     unittest.main()
