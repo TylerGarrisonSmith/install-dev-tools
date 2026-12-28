@@ -71,6 +71,42 @@ def check_merge_level(repo: Path, files: set[str]) -> None:
         add("WARN", "merge level owner: .claude/settings.json has no deny rule for the merge command (a missing allow rule doesn't stop auto mode)")
 
 
+ON_KEY = re.compile(r"""^(?:on|'on'|"on")\s*:(.*)$""")
+PR_EVENT = re.compile(r"""(?<![\w-])pull_request(?![\w-])""")
+
+
+def runs_on_pull_request(workflow: str) -> bool:
+    """True if the workflow's top-level `on:` names pull_request (scalar, list or mapping).
+    A line scan, not a YAML parser: the audit uses only the standard library."""
+    in_on = False
+    indent = None  # of the events directly under `on:`
+    for raw in workflow.splitlines():
+        line = re.sub(r"(^|\s)#.*", "", raw).rstrip()
+        if not line:
+            continue
+        m = ON_KEY.match(line)
+        if m:
+            in_on, indent = True, None
+            if PR_EVENT.search(m.group(1)):
+                return True
+        elif in_on:
+            depth = len(line) - len(line.lstrip())
+            if depth == 0 and line[0] not in "-]}":
+                in_on = False
+                continue
+            indent = depth if indent is None else indent
+            if depth == indent and PR_EVENT.search(line.split(":")[0]):
+                return True
+    return False
+
+
+def check_pr_workflow(repo: Path, files: set[str]) -> None:
+    workflows = [f for f in files if re.fullmatch(r"\.github/workflows/[^/]+\.ya?ml", f)]
+    if not any(runs_on_pull_request((repo / f).read_text(errors="replace")) for f in workflows):
+        add("WARN", "no GitHub Actions workflow runs on pull_request: PRs have no checks, so nothing may merge "
+            "(docs/repo-standards.md; expected only where commits go straight to main)")
+
+
 def main(repo: Path) -> int:
     files = tracked(repo)
     if not files:
@@ -127,6 +163,8 @@ def main(repo: Path) -> int:
         if (s.get("permissions") or {}).get("deny"):
             add("INFO", "deny rules apply only in one-repo cloud sessions, not multi-repo sessions or project threads; back them with server-side controls")
     check_merge_level(repo, files)
+    if files:
+        check_pr_workflow(repo, files)
 
     if (repo / ".claude/settings.local.json").exists():
         try:
